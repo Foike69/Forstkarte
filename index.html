@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Forstkarte</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2d5a27">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+  html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #bar { position: absolute; z-index: 1000; left: 0; right: 0; bottom: 0;
+    display: flex; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: rgba(255,255,255,.95); box-shadow: 0 -2px 8px rgba(0,0,0,.25); flex-wrap: wrap; }
+  button { font-size: 15px; border: 0; border-radius: 8px; background: #2d5a27; color: #fff; padding: 12px 8px; }
+  #bar button { flex: 1 1 30%; }
+  button.off { background: #777; }
+  button.warn { background: #a33; }
+  #info { position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); left: 8px; right: 60px;
+    background: rgba(255,255,255,.92); padding: 6px 10px; border-radius: 8px; font-size: 14px; }
+  #sheet { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  #sheet[hidden] { display: none; }
+  #sheet select, #sheet input { font-size: 16px; padding: 10px; border: 1px solid #aaa; border-radius: 8px; }
+  .row { display: flex; gap: 6px; } .row button { flex: 1; }
+  .pin { width: 32px; height: 32px; border-radius: 50%; border: 2px solid #fff; display: flex; align-items: center; justify-content: center;
+    font-size: 17px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .pin.done { opacity: .35; }
+  .pop button { margin: 4px 4px 0 0; padding: 8px 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="info">Starte …</div>
+<div id="bar">
+  <button id="bGps">📍 Folgen</button>
+  <button id="bMark">🌲 Markieren</button>
+  <button id="bDraw">✏️ Zeichnen</button>
+  <button id="bLoad">📂 Laden</button>
+  <button id="bSave">💾 Sichern</button>
+  <button id="bDel" class="warn">🗑 Grund löschen</button>
+</div>
+
+<div id="sheet" hidden>
+  <b>Baum markieren</b>
+  <select id="typ"></select>
+  <input id="note" placeholder="Notiz (z. B. Fichte, Bohrmehl, Nr. 12)">
+  <div class="row"><button id="sHier">📍 Am Standort</button><button id="sKarte">👆 Auf Karte</button></div>
+  <button id="sAbbr" class="off">Abbrechen</button>
+</div>
+<input type="file" id="file" accept=".geojson,.json,.kml,.gpx" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const info = $('info');
+
+// ---------- Karten ----------
+const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenTopoMap, OSM' });
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: '© Esri' });
+const kataster = L.tileLayer.wms('https://data.bev.gv.at/geoserver/BEVdataKAT/wms',
+  { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', maxZoom: 21, attribution: '© BEV Kataster' });
+
+// Mein Wald: KG Kollerschlag (47313), Grundstücke nach Einlagezahl
+const KAT_URL = 'https://data.bev.gv.at/geoserver/BEVdataKAT/wms';
+const KG = '47313';
+const EZ = {
+  '608': ['4168','4183/1','4187','4196','5467'],
+  '540': ['4179','4180','4565'],
+  '22': ['4064','4077','4091','4126','4127','4134','4135','4142','4143','4144','4149','4150/1','4150/2','4154','4155/1','4155/2','4163','4170','4178','4430/1','4430/2','4445','4459','4471','4472','4570','4585','4586','4596','4605']
+};
+const ALL = Object.values(EZ).flat();
+const SLD = '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer><Name>DKM_GST</Name><UserStyle><FeatureTypeStyle><Rule><PolygonSymbolizer><Fill><CssParameter name="fill">#ff2a2a</CssParameter><CssParameter name="fill-opacity">0.25</CssParameter></Fill><Stroke><CssParameter name="stroke">#ff2a2a</CssParameter><CssParameter name="stroke-width">3</CssParameter></Stroke></PolygonSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
+const VARIANTEN = [[true, true], [false, true], [true, false], [false, false]]; // [Großbuchstaben-Attribute, eigener Stil]
+const meinWald = L.layerGroup();
+let vi = 0, wOk = false, wErr = 0, wAktuell = null, waldFehler = false;
+function cql(up) {
+  const k = up ? 'KG' : 'kg', g = up ? 'GNR' : 'gnr';
+  return `${k}='${KG}' AND ${g} IN (${ALL.map(n => `'${n}'`).join(',')})`;
+}
+function setzeWald() {
+  meinWald.clearLayers(); wOk = false; wErr = 0;
+  const [up, sld] = VARIANTEN[vi];
+  const opt = { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', maxZoom: 21,
+    cql_filter: cql(up), attribution: '© BEV Kataster' };
+  if (sld) opt.sld_body = SLD;
+  const l = L.tileLayer.wms(KAT_URL, opt); wAktuell = l;
+  l.on('tileload', () => { if (l === wAktuell && map.getZoom() >= 14) wOk = true; });
+  l.on('tileerror', () => {
+    if (l !== wAktuell || wOk) return;
+    if (++wErr >= 3) {
+      if (vi < VARIANTEN.length - 1) { vi++; setzeWald(); } else { waldFehler = true; updateInfo(); }
+    }
+  });
+  meinWald.addLayer(l);
+}
+
+const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false }).setView([48.63, 13.85], 14);
+setzeWald();
+L.control.layers({ 'Luftbild': sat, 'Topo (Wald)': topo, 'Straßenkarte': osm },
+  { 'Grundstücksgrenzen (alle)': kataster, 'Mein Wald (38 Parzellen)': meinWald }, { position: 'topright' }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+
+// ---------- Mein Grund ----------
+const grund = L.geoJSON(null, { style: { color: '#ff2a2a', weight: 4, fillOpacity: .15 } }).addTo(map);
+function fitGrund() { const b = grund.getBounds(); if (b.isValid()) map.fitBounds(b, { padding: [30, 30] }); }
+function ringArea(r) {
+  const R = 6378137, d = Math.PI / 180; let s = 0;
+  for (let i = 0; i < r.length - 1; i++) { const [x1, y1] = r[i], [x2, y2] = r[i + 1]; s += (x2 - x1) * d * (2 + Math.sin(y1 * d) + Math.sin(y2 * d)); }
+  return Math.abs(s * R * R / 2);
+}
+function totalHa() {
+  let m2 = 0;
+  grund.eachLayer(l => { const g = l.toGeoJSON().geometry;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    polys.forEach(p => { m2 += ringArea(p[0]); p.slice(1).forEach(h => m2 -= ringArea(h)); }); });
+  return m2 / 10000;
+}
+
+// ---------- Baum-Markierungen ----------
+const TYPEN = {
+  kaefer: ['🪲', '#d9534f', 'Käferbaum'],
+  wind:   ['🌬️', '#e8960c', 'Windwurf / Bruch'],
+  hieb:   ['🪓', '#5b5bd6', 'Entnahme geplant'],
+  sonst:  ['📌', '#555555', 'Sonstiges']
+};
+$('typ').innerHTML = Object.entries(TYPEN).map(([k, v]) => `<option value="${k}">${v[0]} ${v[2]}</option>`).join('');
+let baeume = [];
+const markerLayer = L.layerGroup().addTo(map);
+const markerById = {};
+
+function save() {
+  try {
+    localStorage.setItem('grund', JSON.stringify(grund.toGeoJSON()));
+    localStorage.setItem('baeume', JSON.stringify(baeume));
+  } catch (e) {}
+}
+function fmt(ts) { return new Date(ts).toLocaleDateString('de-AT'); }
+function drawBaum(b) {
+  if (markerById[b.id]) markerLayer.removeLayer(markerById[b.id]);
+  const t = TYPEN[b.typ] || TYPEN.sonst;
+  const icon = L.divIcon({ className: '', iconSize: [32, 32], iconAnchor: [16, 16],
+    html: `<div class="pin ${b.erledigt ? 'done' : ''}" style="background:${t[1]}">${t[0]}</div>` });
+  const m = L.marker([b.lat, b.lng], { icon });
+  const box = document.createElement('div'); box.className = 'pop';
+  const h = document.createElement('b'); h.textContent = t[2] + (b.erledigt ? ' (erledigt)' : '');
+  const p = document.createElement('div'); p.textContent = (b.note || '–') + ' · ' + fmt(b.ts);
+  const bDone = document.createElement('button'); bDone.textContent = b.erledigt ? '↩︎ Wieder offen' : '✅ Erledigt';
+  bDone.onclick = () => { b.erledigt = !b.erledigt; save(); drawBaum(b); updateInfo(); m.closePopup(); };
+  const bNote = document.createElement('button'); bNote.textContent = '✏️ Notiz';
+  bNote.onclick = () => { const n = prompt('Notiz:', b.note || ''); if (n !== null) { b.note = n; save(); drawBaum(b); } };
+  const bDel = document.createElement('button'); bDel.textContent = '🗑'; bDel.className = 'warn';
+  bDel.onclick = () => { if (confirm('Markierung löschen?')) { baeume = baeume.filter(x => x.id !== b.id); markerLayer.removeLayer(m); delete markerById[b.id]; save(); updateInfo(); } };
+  box.append(h, p, bDone, bNote, bDel);
+  m.bindPopup(box); markerLayer.addLayer(m); markerById[b.id] = m;
+}
+function addBaum(latlng) {
+  const b = { id: 'b' + Date.now() + Math.floor(Math.random() * 1000), typ: $('typ').value, note: $('note').value.trim(),
+    lat: latlng.lat, lng: latlng.lng, ts: Date.now(), erledigt: false };
+  baeume.push(b); drawBaum(b); save(); $('note').value = ''; updateInfo();
+}
+
+// Sheet
+let placing = false;
+$('bMark').onclick = () => { $('sheet').hidden = false; };
+$('sAbbr').onclick = () => { $('sheet').hidden = true; placing = false; updateInfo(); };
+$('sHier').onclick = () => {
+  if (!me) { alert('Noch kein GPS-Standort. Bitte kurz warten oder „Auf Karte“ wählen.'); return; }
+  addBaum(me.getLatLng()); $('sheet').hidden = true;
+};
+$('sKarte').onclick = () => { placing = true; $('sheet').hidden = true; info.textContent = 'Tippe auf die Stelle des Baums …'; };
+
+// ---------- Info ----------
+let posText = '';
+function updateInfo() {
+  const ha = totalHa();
+  const offen = {}; baeume.filter(b => !b.erledigt).forEach(b => offen[b.typ] = (offen[b.typ] || 0) + 1);
+  const m = Object.entries(offen).map(([k, n]) => `${TYPEN[k] ? TYPEN[k][0] : '📌'}${n}`).join(' ');
+  info.textContent = (ha > 0 ? `Eigener Grund: ${ha.toFixed(2)} ha` : `Mein Wald: ${ALL.length} Parzellen`) + (waldFehler ? ' (Auswahl nicht möglich)' : '') + (m ? ' · offen ' + m : '') + (posText ? ' · ' + posText : '');
+}
+
+// ---------- Import / Export ----------
+function toGeoJSON(text, name) {
+  name = name.toLowerCase();
+  if (name.endsWith('json')) return JSON.parse(text);
+  const xml = new DOMParser().parseFromString(text, 'text/xml'), feats = [];
+  if (name.endsWith('.kml')) {
+    xml.querySelectorAll('Placemark').forEach(pm => {
+      pm.querySelectorAll('Polygon').forEach(pg => {
+        const rings = [...pg.querySelectorAll('coordinates')].map(c => c.textContent.trim().split(/\s+/).map(t => t.split(',').slice(0, 2).map(Number)));
+        feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: rings } }); });
+      pm.querySelectorAll('LineString').forEach(ls => {
+        const c = ls.querySelector('coordinates').textContent.trim().split(/\s+/).map(t => t.split(',').slice(0, 2).map(Number));
+        feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } }); });
+    });
+  } else {
+    xml.querySelectorAll('trkseg, rte').forEach(seg => {
+      const c = [...seg.querySelectorAll('trkpt, rtept')].map(p => [+p.getAttribute('lon'), +p.getAttribute('lat')]);
+      if (c.length > 1) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } }); });
+  }
+  return { type: 'FeatureCollection', features: feats };
+}
+$('bLoad').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const gj = toGeoJSON(await f.text(), f.name);
+    const feats = gj.type === 'FeatureCollection' ? gj.features : [gj];
+    const isBaum = x => x.properties && x.properties.kind === 'baum' && x.geometry && x.geometry.type === 'Point';
+    const flaechen = feats.filter(x => !isBaum(x));
+    if (flaechen.length) { grund.clearLayers(); grund.addData({ type: 'FeatureCollection', features: flaechen }); }
+    feats.filter(isBaum).forEach(x => {
+      const p = x.properties; if (baeume.some(b => b.id === p.id)) return;
+      const b = { id: p.id || 'b' + Date.now() + Math.random(), typ: p.typ, note: p.note, ts: p.ts || Date.now(), erledigt: !!p.erledigt,
+        lat: x.geometry.coordinates[1], lng: x.geometry.coordinates[0] };
+      baeume.push(b); drawBaum(b);
+    });
+    save(); if (flaechen.length) fitGrund(); updateInfo();
+  } catch (err) { alert('Datei konnte nicht gelesen werden: ' + err.message); }
+  e.target.value = '';
+};
+$('bSave').onclick = () => {
+  const gj = grund.toGeoJSON();
+  baeume.forEach(b => gj.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [b.lng, b.lat] },
+    properties: { kind: 'baum', id: b.id, typ: b.typ, note: b.note, ts: b.ts, erledigt: b.erledigt } }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(gj)], { type: 'application/geo+json' }));
+  a.download = 'forstkarte-sicherung-' + new Date().toISOString().slice(0, 10) + '.geojson';
+  document.body.appendChild(a); a.click(); a.remove();
+};
+
+// ---------- Zeichnen ----------
+let drawing = false, pts = [];
+const tmp = L.polyline([], { color: '#e22', dashArray: '6' }).addTo(map), tmpMarks = L.layerGroup().addTo(map);
+$('bDraw').onclick = () => {
+  if (!drawing) { drawing = true; pts = []; $('bDraw').textContent = '✅ Fertig'; $('bDraw').classList.add('off'); info.textContent = 'Eckpunkte der Grenze antippen, dann „Fertig“'; }
+  else {
+    drawing = false; $('bDraw').textContent = '✏️ Zeichnen'; $('bDraw').classList.remove('off');
+    if (pts.length >= 3) { grund.addData({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...pts, pts[0]]] } }); save(); }
+    pts = []; tmp.setLatLngs([]); tmpMarks.clearLayers(); updateInfo();
+  }
+};
+map.on('click', e => {
+  if (placing) { placing = false; addBaum(e.latlng); return; }
+  if (!drawing) { identify(e); return; }
+  pts.push([e.latlng.lng, e.latlng.lat]); tmp.setLatLngs(pts.map(p => [p[1], p[0]]));
+  L.circleMarker(e.latlng, { radius: 5, color: '#e22' }).addTo(tmpMarks);
+});
+$('bDel').onclick = () => { if (confirm('Eingezeichneten Grund löschen? (Markierungen bleiben)')) { grund.clearLayers(); save(); updateInfo(); } };
+
+// ---------- Parzelle antippen ----------
+async function identify(e) {
+  if (map.getZoom() < 14) return;
+  const sz = map.getSize(), b = map.getBounds(), p = map.latLngToContainerPoint(e.latlng);
+  const sw = L.CRS.EPSG3857.project(b.getSouthWest()), ne = L.CRS.EPSG3857.project(b.getNorthEast());
+  const q = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo', LAYERS: 'DKM_GST', QUERY_LAYERS: 'DKM_GST',
+    STYLES: '', INFO_FORMAT: 'application/json', CRS: 'EPSG:3857', BBOX: [sw.x, sw.y, ne.x, ne.y].join(','),
+    WIDTH: sz.x, HEIGHT: sz.y, I: Math.round(p.x), J: Math.round(p.y), FEATURE_COUNT: 1 });
+  try {
+    const j = await (await fetch(KAT_URL + '?' + q)).json();
+    const f = j.features && j.features[0]; if (!f) return;
+    const pr = f.properties || {}, key = k => Object.keys(pr).find(x => x.toLowerCase() === k);
+    const gnr = String(pr[key('gnr')] ?? pr[key('gst')] ?? '');
+    const kg = pr[key('kg')];
+    const box = document.createElement('div');
+    const h = document.createElement('b'); h.textContent = 'Grundstück ' + (gnr || '?') + (kg ? ' (KG ' + kg + ')' : ''); box.append(h);
+    const ez = Object.entries(EZ).find(([, l]) => l.includes(gnr));
+    if (ez && (!kg || String(kg) === KG)) { const d = document.createElement('div'); d.textContent = '🌲 Mein Wald, EZ ' + ez[0]; box.append(d); }
+    L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
+  } catch (err) { /* Abfrage nicht möglich, still ignorieren */ }
+}
+
+// ---------- GPS ----------
+let me = null, acc = null, follow = false, first = true;
+map.on('locationfound', e => {
+  if (!me) {
+    me = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
+    acc = L.circle(e.latlng, { radius: e.accuracy, color: '#1a73e8', weight: 1, fillOpacity: .1 }).addTo(map);
+  } else { me.setLatLng(e.latlng); acc.setLatLng(e.latlng).setRadius(e.accuracy); }
+  posText = `GPS ±${Math.round(e.accuracy)} m`;
+  if (follow && !placing && !drawing) map.setView(e.latlng, first && !grund.getBounds().isValid() ? 16 : map.getZoom());
+  first = false; updateInfo();
+});
+map.on('locationerror', e => { posText = 'GPS: ' + e.message; updateInfo(); });
+map.on('dragstart', () => { follow = false; $('bGps').classList.add('off'); });
+$('bGps').onclick = () => { follow = true; $('bGps').classList.remove('off'); if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16)); };
+map.locate({ watch: true, enableHighAccuracy: true });
+
+// ---------- Start: Gespeichertes laden ----------
+try {
+  const g = localStorage.getItem('grund'); if (g) grund.addData(JSON.parse(g));
+  const b = localStorage.getItem('baeume'); if (b) { baeume = JSON.parse(b); baeume.forEach(drawBaum); }
+  if (grund.getBounds().isValid()) fitGrund();
+} catch (e) {}
+$('bGps').classList.add('off');
+updateInfo();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
