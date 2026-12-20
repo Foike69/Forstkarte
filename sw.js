@@ -1,4 +1,4 @@
-const APP = 'forst-app-v6', TILES = 'forst-tiles-v2';
+const APP = 'forst-app-v7', TILES = 'forst-tiles-v2';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon.svg',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css'];
@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
     const hit = await c.match(e.request);
     if (isTile && hit) return hit;                 // Kacheln: erst Cache (offline im bereits besuchten Gebiet)
     try {
-      const r = await fetch(e.request);
+      const r = await fetch(u.origin === self.location.origin ? new Request(e.request.url, { cache: 'no-cache' }) : e.request);
       if (r.ok || r.type === 'opaque') c.put(e.request, r.clone());
       return r;
     } catch (err) { if (hit) return hit; throw err; }

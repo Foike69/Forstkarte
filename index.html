@@ -23,6 +23,7 @@
   #side { align-items: flex-end; position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); right: 8px; display: flex; flex-direction: column; gap: 8px; }
   #bBase { font-size: 15px !important; }
   #side button { min-width: 46px; padding: 0 10px !important; height: 46px; font-size: 22px; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
+  #ver { position: absolute; z-index: 900; left: 8px; bottom: 118px; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; }
   #sheet { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
   #sheet[hidden] { display: none; }
@@ -37,6 +38,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
+<div id="ver">Version 7</div>
 <div id="side"><button id="bBase">🛰 Luftbild</button><button id="bNord">🧭</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
 <div id="bar">
   <button id="bGps">📍 Folgen</button>
@@ -316,7 +318,11 @@ try {
 } catch (e) {}
 $('bGps').classList.add('off');
 updateInfo();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  const hatteSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(r => r.update());
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatteSW) location.reload(); });
+}
 </script>
 </body>
 </html>
