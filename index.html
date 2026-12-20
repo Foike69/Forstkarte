@@ -18,10 +18,11 @@
   #bar button { flex: 1 1 30%; }
   button.off { background: #777; }
   button.warn { background: #a33; }
-  #info { position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); left: 8px; right: 60px;
+  #info { position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); left: 8px; right: 145px;
     background: rgba(255,255,255,.92); padding: 6px 10px; border-radius: 8px; font-size: 14px; }
-  #side { position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); right: 8px; display: flex; flex-direction: column; gap: 8px; }
-  #side button { width: 46px; height: 46px; padding: 0; font-size: 22px; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
+  #side { align-items: flex-end; position: absolute; z-index: 1000; top: calc(8px + env(safe-area-inset-top)); right: 8px; display: flex; flex-direction: column; gap: 8px; }
+  #bBase { font-size: 15px !important; }
+  #side button { min-width: 46px; padding: 0 10px !important; height: 46px; font-size: 22px; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
   #sheet { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
   #sheet[hidden] { display: none; }
@@ -36,7 +37,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="side"><button id="bBase">🗺</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
+<div id="side"><button id="bBase">🛰 Luftbild</button><button id="bNord">🧭</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
 <div id="bar">
   <button id="bGps">📍 Folgen</button>
   <button id="bMark">🌲 Markieren</button>
@@ -56,6 +57,7 @@
 <input type="file" id="file" accept=".geojson,.json,.kml,.gpx" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-rotate@0.2.8/dist/leaflet-rotate.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const info = $('info');
@@ -106,13 +108,14 @@ function findeVariante(i) {
   img.src = KAT_URL + '?' + q;
 }
 
-const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20 }).setView([48.63, 13.85], 14);
+const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20, rotate: true, bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
 findeVariante(0);
 
 // Knöpfe rechts: Karte wechseln, Grenzen, Mein Wald
-const BASES = [sat, topo, osm], NAMEN = ['Luftbild', 'Topo', 'Straßenkarte']; let bi = 0;
+const BASES = [sat, topo, osm], NAMEN = ['Luftbild', 'Topo', 'Straßenkarte'], LABEL = ['🛰 Luftbild', '⛰ Topo', '🗺 Karte']; let bi = 0;
 function hinweis(t) { info.textContent = t; setTimeout(updateInfo, 1500); }
-$('bBase').onclick = () => { map.removeLayer(BASES[bi]); bi = (bi + 1) % BASES.length; BASES[bi].addTo(map); BASES[bi].bringToBack(); hinweis('Karte: ' + NAMEN[bi]); };
+$('bBase').onclick = () => { map.removeLayer(BASES[bi]); bi = (bi + 1) % BASES.length; BASES[bi].addTo(map); BASES[bi].bringToBack(); $('bBase').textContent = LABEL[bi]; hinweis('Karte: ' + NAMEN[bi]); };
+$('bNord').onclick = () => { if (map.setBearing) map.setBearing(0); };
 function umschalten(btn, layer, name) {
   $(btn).onclick = () => { const an = map.hasLayer(layer); if (an) map.removeLayer(layer); else layer.addTo(map);
     $(btn).classList.toggle('off', an); hinweis(name + (an ? ' aus' : ' an')); };
@@ -271,11 +274,10 @@ $('bDel').onclick = () => { if (confirm('Eingezeichneten Grund löschen? (Markie
 // ---------- Parzelle antippen ----------
 async function identify(e) {
   if (map.getZoom() < 14) return;
-  const sz = map.getSize(), b = map.getBounds(), p = map.latLngToContainerPoint(e.latlng);
-  const sw = L.CRS.EPSG3857.project(b.getSouthWest()), ne = L.CRS.EPSG3857.project(b.getNorthEast());
+  const c = L.CRS.EPSG3857.project(e.latlng), res = 40075016.686 / (256 * Math.pow(2, map.getZoom())), h = 128 * res;
   const q = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo', LAYERS: 'DKM_GST', QUERY_LAYERS: 'DKM_GST',
-    STYLES: '', INFO_FORMAT: 'application/json', CRS: 'EPSG:3857', BBOX: [sw.x, sw.y, ne.x, ne.y].join(','),
-    WIDTH: sz.x, HEIGHT: sz.y, I: Math.round(p.x), J: Math.round(p.y), FEATURE_COUNT: 1 });
+    STYLES: '', INFO_FORMAT: 'application/json', CRS: 'EPSG:3857', BBOX: [c.x - h, c.y - h, c.x + h, c.y + h].join(','),
+    WIDTH: 256, HEIGHT: 256, I: 128, J: 128, FEATURE_COUNT: 1 });
   try {
     const j = await (await fetch(KAT_URL + '?' + q)).json();
     const f = j.features && j.features[0]; if (!f) return;
