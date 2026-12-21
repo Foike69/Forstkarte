@@ -28,6 +28,14 @@
   #diag[hidden] { display: none; }
   .dg { margin: 10px 0; font-size: 14px; } .dg img { display: block; background: #ccc; width: 240px; height: 240px; }
   .wald-layer { filter: drop-shadow(0 0 1px #e53935) drop-shadow(0 0 2px #e53935); opacity: .9; }
+  #ziel { position: absolute; z-index: 1000; top: calc(78px + env(safe-area-inset-top)); left: 8px; right: 145px; background: #1f3d2b; color: #fff;
+    padding: 8px 10px; border-radius: 8px; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+  #ziel[hidden], #karten[hidden] { display: none; }
+  #ziel button { padding: 4px 10px; background: #14281c; margin-left: auto; }
+  #pfeil { display: inline-block; font-size: 24px; line-height: 1; transition: transform .2s; }
+  #karten { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; max-height: 80%; overflow: auto; }
+  #karten button.sel { background: #f2b134; color: #1d1a0f; font-weight: 700; }
   #sheet { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
   #sheet[hidden] { display: none; }
@@ -42,8 +50,8 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 12</div>
-<div id="side"><button id="bBase">🛰 Luftbild</button><button id="bNord">🧭</button><button id="bDiag">🔧</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
+<div id="ver">Version 13</div>
+<div id="side"><button id="bBase">🗺 Karten</button><button id="bNord">🧭</button><button id="bDiag">🔧</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
 <div id="bar">
   <button id="bGps">📍 Folgen</button>
   <button id="bMark">🌲 Markieren</button>
@@ -55,6 +63,8 @@
 
 <div id="diag" hidden><button id="dClose">Schließen</button><p style="font-size:14px">Test der Katasterdienste an der Stelle, die gerade in der Kartenmitte liegt. Graue Fläche = leer. Bitte Foto davon schicken.</p><div id="diagList"></div></div>
 
+<div id="ziel" hidden><span id="pfeil">▲</span><span id="zielText"></span><button id="zielEnde">✕</button></div>
+<div id="karten" hidden><b>Karte wählen</b><div id="kartenListe" style="display:flex;flex-direction:column;gap:6px"></div><b>Zusätzlich</b><div id="kartenZusatz" style="display:flex;flex-direction:column;gap:6px"></div><button id="kartenZu" class="off">Schließen</button></div>
 <div id="sheet" hidden>
   <b>Baum markieren</b>
   <select id="typ"></select>
@@ -74,6 +84,11 @@ const info = $('info');
 const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxNativeZoom: 17, maxZoom: 20, attribution: '© OpenTopoMap, OSM' });
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 20, attribution: '© OpenStreetMap' });
 const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 18, maxZoom: 20, attribution: '© Esri' });
+const SUB = ['maps', 'maps1', 'maps2', 'maps3', 'maps4'];
+const AT = (layer, style, ext, over) => L.tileLayer(`https://{s}.wien.gv.at/basemap/${layer}/${style}/google3857/{z}/{y}/{x}.${ext}`,
+  { subdomains: SUB, maxNativeZoom: 19, maxZoom: 20, attribution: '© basemap.at', zIndex: over ? 5 : undefined });
+const ortho = AT('bmaporthofoto30cm', 'normal', 'jpeg'), hoehen = AT('bmapgrau', 'normal', 'png'),
+  gelaende = AT('bmapgelaende', 'grau', 'jpeg'), oberfl = AT('bmapoberflaeche', 'grau', 'jpeg'), wege = AT('bmapoverlay', 'normal', 'png', true);
 const kataster = L.tileLayer.wms('https://data.bev.gv.at/geoserver/BEVdataKAT/wms',
   { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', maxZoom: 21, attribution: '© BEV Kataster' });
 
@@ -120,9 +135,22 @@ const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false
 findeVariante(0);
 
 // Knöpfe rechts: Karte wechseln, Grenzen, Mein Wald
-const BASES = [sat, topo, osm], NAMEN = ['Luftbild', 'Topo', 'Straßenkarte'], LABEL = ['🛰 Luftbild', '⛰ Topo', '🗺 Karte']; let bi = 0;
+const BASEN = [
+  ['🛰 Luftbild', sat], ['🛰 Luftbild Österreich (schärfer)', ortho], ['📈 Höhenlinien (grau)', hoehen],
+  ['⛰ Gelände-Schummerung', gelaende], ['🌲 Baumhöhen (Oberfläche)', oberfl], ['🥾 Topo', topo], ['🗺 Straßenkarte', osm]];
+let bi = 0;
 function hinweis(t) { info.textContent = t; setTimeout(updateInfo, 1500); }
-$('bBase').onclick = () => { map.removeLayer(BASES[bi]); bi = (bi + 1) % BASES.length; BASES[bi].addTo(map); BASES[bi].bringToBack(); $('bBase').textContent = LABEL[bi]; hinweis('Karte: ' + NAMEN[bi]); };
+function kartenListe() {
+  const L1 = $('kartenListe'); L1.innerHTML = '';
+  BASEN.forEach(([n, l], i) => { const b = document.createElement('button'); b.textContent = n; if (i === bi) b.className = 'sel';
+    b.onclick = () => { map.removeLayer(BASEN[bi][1]); bi = i; l.addTo(map); l.bringToBack(); $('bBase').textContent = n.split(' ')[0] + ' Karte'; kartenListe(); }; L1.append(b); });
+  const L2 = $('kartenZusatz'); L2.innerHTML = '';
+  [['🥾 Wege und Namen (basemap.at)', wege], ['▦ Alle Grundstücksgrenzen', kataster], ['🌲 Mein Wald', meinWald]].forEach(([n, l]) => {
+    const b = document.createElement('button'); const an = map.hasLayer(l); b.textContent = (an ? '✔ ' : '') + n; if (an) b.className = 'sel';
+    b.onclick = () => { if (map.hasLayer(l)) map.removeLayer(l); else l.addTo(map); kartenListe(); }; L2.append(b); });
+}
+$('bBase').onclick = () => { kartenListe(); $('karten').hidden = false; };
+$('kartenZu').onclick = () => { $('karten').hidden = true; };
 $('bNord').onclick = () => { if (map.setBearing) map.setBearing(0); };
 function umschalten(btn, layer, name) {
   $(btn).onclick = () => { const an = map.hasLayer(layer); if (an) map.removeLayer(layer); else layer.addTo(map);
@@ -182,7 +210,9 @@ function drawBaum(b) {
   bNote.onclick = () => { const n = prompt('Notiz:', b.note || ''); if (n !== null) { b.note = n; save(); drawBaum(b); } };
   const bDel = document.createElement('button'); bDel.textContent = '🗑'; bDel.className = 'warn';
   bDel.onclick = () => { if (confirm('Markierung löschen?')) { baeume = baeume.filter(x => x.id !== b.id); markerLayer.removeLayer(m); delete markerById[b.id]; save(); updateInfo(); } };
-  box.append(h, p, bDone, bNote, bDel);
+  const bZiel = document.createElement('button'); bZiel.textContent = '🧭 Hinführen';
+  bZiel.onclick = () => { setZiel(b); m.closePopup(); };
+  box.append(h, p, bZiel, bDone, bNote, bDel);
   m.bindPopup(box); markerLayer.addLayer(m); markerById[b.id] = m;
 }
 function addBaum(latlng) {
@@ -328,6 +358,29 @@ async function identify(e) {
   } catch (err) { /* Abfrage nicht möglich, still ignorieren */ }
 }
 
+// ---------- Hinführen zum Baum ----------
+let ziel = null; const zielLinie = L.polyline([], { color: '#f2b134', weight: 3, dashArray: '8 6' }).addTo(map);
+const RICHT = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+function peilung(a, b) {
+  const d = Math.PI / 180, y = Math.sin((b.lng - a.lng) * d) * Math.cos(b.lat * d),
+    x = Math.cos(a.lat * d) * Math.sin(b.lat * d) - Math.sin(a.lat * d) * Math.cos(b.lat * d) * Math.cos((b.lng - a.lng) * d);
+  return (Math.atan2(y, x) / d + 360) % 360;
+}
+function setZiel(b) { ziel = b; updateZiel(); }
+function updateZiel() {
+  if (!ziel) { $('ziel').hidden = true; zielLinie.setLatLngs([]); return; }
+  $('ziel').hidden = false;
+  const t = (TYPEN[ziel.typ] || TYPEN.sonst)[2];
+  if (!me) { $('zielText').textContent = t + ': warte auf GPS …'; return; }
+  const a = me.getLatLng(), z = L.latLng(ziel.lat, ziel.lng), dist = a.distanceTo(z), br = peilung(a, z);
+  zielLinie.setLatLngs([a, z]);
+  $('pfeil').style.transform = `rotate(${br - (map.getBearing ? map.getBearing() : 0)}deg)`;
+  $('zielText').textContent = dist < 10 ? t + ': angekommen' :
+    `${t}: ${dist < 1000 ? Math.round(dist) + ' m' : (dist / 1000).toFixed(1) + ' km'} · ${RICHT[Math.round(br / 45) % 8]} (${Math.round(br)}°)`;
+}
+$('zielEnde').onclick = () => { ziel = null; updateZiel(); };
+map.on('rotate', updateZiel);
+
 // ---------- GPS ----------
 let me = null, acc = null, follow = false, first = true;
 map.on('locationfound', e => {
@@ -335,7 +388,7 @@ map.on('locationfound', e => {
     me = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
     acc = L.circle(e.latlng, { radius: e.accuracy, color: '#1a73e8', weight: 1, fillOpacity: .1 }).addTo(map);
   } else { me.setLatLng(e.latlng); acc.setLatLng(e.latlng).setRadius(e.accuracy); }
-  posText = `GPS ±${Math.round(e.accuracy)} m`;
+  posText = `GPS ±${Math.round(e.accuracy)} m`; updateZiel();
   if (follow && !placing && !drawing) map.setView(e.latlng, first && !grund.getBounds().isValid() ? 16 : map.getZoom());
   first = false; updateInfo();
 });
