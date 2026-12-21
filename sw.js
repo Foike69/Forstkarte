@@ -1,4 +1,4 @@
-const APP = 'forst-app-v13', TILES = 'forst-tiles-v2';
+const APP = 'forst-app-v16', TILES = 'forst-tiles-v2';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon.svg',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css'];
