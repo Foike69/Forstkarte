@@ -42,7 +42,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 9</div>
+<div id="ver">Version 10</div>
 <div id="side"><button id="bBase">🛰 Luftbild</button><button id="bNord">🧭</button><button id="bDiag">🔧</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
 <div id="bar">
   <button id="bGps">📍 Folgen</button>
@@ -116,7 +116,7 @@ function findeVariante(i) {
   img.src = KAT_URL + '?' + q;
 }
 
-const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20, rotate: true, bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
+const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20, rotate: !/norot/.test(location.search), bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
 map.createPane('wald').style.zIndex = 450;
 findeVariante(0);
 
