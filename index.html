@@ -27,7 +27,7 @@
   #diag { position: absolute; z-index: 3000; inset: 0; background: #fff; overflow: auto; padding: 12px; }
   #diag[hidden] { display: none; }
   .dg { margin: 10px 0; font-size: 14px; } .dg img { display: block; background: #ccc; width: 240px; height: 240px; }
-  .leaflet-wald-pane { filter: drop-shadow(0 0 2px #f00) drop-shadow(0 0 2px #f00) drop-shadow(0 0 3px #f00) drop-shadow(0 0 4px #f00); }
+  .wald-layer { filter: drop-shadow(0 0 1px #e53935) drop-shadow(0 0 2px #e53935); opacity: .9; }
   #sheet { position: absolute; z-index: 2000; left: 0; right: 0; bottom: 0; background: #fff; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 16px rgba(0,0,0,.4); border-radius: 14px 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
   #sheet[hidden] { display: none; }
@@ -42,7 +42,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 10</div>
+<div id="ver">Version 12</div>
 <div id="side"><button id="bBase">🛰 Luftbild</button><button id="bNord">🧭</button><button id="bDiag">🔧</button><button id="bKat">▦</button><button id="bWald">🌲</button></div>
 <div id="bar">
   <button id="bGps">📍 Folgen</button>
@@ -109,7 +109,7 @@ function findeVariante(i) {
   img.onload = () => {
     if (fertig) return; fertig = true; clearTimeout(t);
     const opt = { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', maxZoom: 21,
-      cql_filter: cql(up), pane: 'wald', attribution: '© BEV Kataster' };
+      cql_filter: cql(up), className: 'wald-layer', zIndex: 10, attribution: '© BEV Kataster' };
     if (sld) opt.sld_body = SLD;
     meinWald.addLayer(L.tileLayer.wms(KAT_URL, opt));
   };
@@ -117,7 +117,6 @@ function findeVariante(i) {
 }
 
 const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20, rotate: !/norot/.test(location.search), bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
-map.createPane('wald').style.zIndex = 450;
 findeVariante(0);
 
 // Knöpfe rechts: Karte wechseln, Grenzen, Mein Wald
