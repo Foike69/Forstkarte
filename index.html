@@ -59,11 +59,12 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 17</div>
+<div id="ver">Version 18</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
   <button class="rb" id="bKat" aria-label="Alle Grenzen"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M4 12h16 M12 4v16"/></svg></button>
+  <button class="rb" id="bWiese" aria-label="Meine Wiesen"><svg class="ic" style="stroke:#7ddc8a" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20c0-8 5-14 14-15 0 9-5 15-14 15Z M5 20c3-4 6-7 9-9"/></svg></button>
   <button class="rb" id="bWald" aria-label="Mein Wald"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 6 12h3l-3 5h12l-3-5h3L12 3Z M12 17v4"/></svg></button>
 </div>
 <div id="bar">
@@ -122,18 +123,19 @@ const EZ = {
   '22': ['4064','4077','4091','4126','4127','4134','4135','4142','4143','4144','4149','4150/1','4150/2','4154','4155/1','4155/2','4163','4170','4178','4430/1','4430/2','4445','4459','4471','4472','4570','4585','4586','4596','4605']
 };
 const ALL = Object.values(EZ).flat();
+const WIESEN = ['4561','4558','4602','4592','4587','4581','4557'];
 const SLD = '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer><Name>DKM_GST</Name><UserStyle><FeatureTypeStyle><Rule><PolygonSymbolizer><Fill><CssParameter name="fill">#ff2a2a</CssParameter><CssParameter name="fill-opacity">0.25</CssParameter></Fill><Stroke><CssParameter name="stroke">#ff2a2a</CssParameter><CssParameter name="stroke-width">3</CssParameter></Stroke></PolygonSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
 const VARIANTEN = [[true, false], [false, false]]; // [Großbuchstaben-Attribute, eigener Stil]
-const meinWald = L.layerGroup();
+const meinWald = L.layerGroup(), meinWiese = L.layerGroup();
 let waldFehler = false;
-function cql(up) {
+function cql(up, liste = ALL) {
   const k = up ? 'KG' : 'kg', g = up ? 'GNR' : 'gnr';
-  return `${k}='${KG}' AND ${g} IN (${ALL.map(n => `'${n}'`).join(',')})`;
+  return `${k}='${KG}' AND ${g} IN (${liste.map(n => `'${n}'`).join(',')})`;
 }
 // Mein Wald: Kachel laden, rot einfärben und als Rand hinter die schwarzen Linien legen (ohne CSS-Filter, damit es auch auf iPhones klappt)
 const OFFS = [[-2,0],[2,0],[0,-2],[0,2],[-1.5,-1.5],[1.5,1.5],[-1.5,1.5],[1.5,-1.5],[-1,0],[1,0],[0,-1],[0,1]];
 const WaldGrid = L.GridLayer.extend({
-  initialize(filter) { L.GridLayer.prototype.initialize.call(this, { maxZoom: 21, zIndex: 10, attribution: '© BEV Kataster' }); this._filter = filter; },
+  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
   createTile(coords, done) {
     const tile = document.createElement('canvas'), sz = this.getTileSize(); tile.width = sz.x; tile.height = sz.y;
     const m = this._map, nwp = coords.scaleBy(sz), sep = nwp.add(sz);
@@ -143,7 +145,7 @@ const WaldGrid = L.GridLayer.extend({
     const img = new Image();
     img.onload = () => {
       const t = document.createElement('canvas'); t.width = sz.x; t.height = sz.y;
-      const c = t.getContext('2d'); c.drawImage(img, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#e53935'; c.fillRect(0, 0, sz.x, sz.y);
+      const c = t.getContext('2d'); c.drawImage(img, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = this._farbe; c.fillRect(0, 0, sz.x, sz.y);
       const ctx = tile.getContext('2d'); OFFS.forEach(([dx, dy]) => ctx.drawImage(t, dx, dy)); ctx.drawImage(img, 0, 0);
       done(null, tile);
     };
@@ -166,12 +168,13 @@ function findeVariante(i) {
   img.onerror = weiter;
   img.onload = () => {
     if (fertig) return; fertig = true; clearTimeout(t);
-    meinWald.addLayer(new WaldGrid(cql(up)));
+    meinWald.addLayer(new WaldGrid(cql(up), '#e53935', 10));
+    meinWiese.addLayer(new WaldGrid(cql(up, WIESEN), '#43d36b', 9));
   };
   img.src = KAT_URL + '?' + q;
 }
 
-const map = L.map('map', { layers: [sat, kataster, meinWald], zoomControl: false, maxZoom: 20, rotate: !/norot/.test(location.search), bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
+const map = L.map('map', { layers: [sat, kataster, meinWald, meinWiese], zoomControl: false, maxZoom: 20, rotate: !/norot/.test(location.search), bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
 findeVariante(0);
 
 // Knöpfe rechts: Karte wechseln, Grenzen, Mein Wald
@@ -185,6 +188,7 @@ function umschalten(btn, layer, name) {
 }
 umschalten('bKat', kataster, 'Alle Grenzen');
 umschalten('bWald', meinWald, 'Mein Wald');
+umschalten('bWiese', meinWiese, 'Meine Wiesen');
 L.control.scale({ imperial: false }).addTo(map);
 
 // ---------- Mein Grund ----------
@@ -269,7 +273,7 @@ function updateInfo() {
   const ha = totalHa();
   const offen = {}; baeume.filter(b => !b.erledigt).forEach(b => offen[b.typ] = (offen[b.typ] || 0) + 1);
   const m = Object.entries(offen).map(([k, n]) => `${TYPEN[k] ? TYPEN[k][0] : '📌'}${n}`).join(' ');
-  info.textContent = (ha > 0 ? `Eigener Grund: ${ha.toFixed(2)} ha` : `Mein Wald: ${ALL.length} Parzellen`) + (waldFehler ? ' (Auswahl nicht möglich)' : '') + (m ? ' · offen ' + m : '') + (posText ? ' · ' + posText : '');
+  info.textContent = (ha > 0 ? `Eigener Grund: ${ha.toFixed(2)} ha` : `Wald ${ALL.length} · Wiesen ${WIESEN.length} Parzellen`) + (waldFehler ? ' (Auswahl nicht möglich)' : '') + (m ? ' · offen ' + m : '') + (posText ? ' · ' + posText : '');
 }
 
 // ---------- Import / Export ----------
@@ -379,6 +383,8 @@ async function identify(e) {
     const kg = pr[key('kg')];
     const box = document.createElement('div');
     const h = document.createElement('b'); h.textContent = 'Grundstück ' + (gnr || '?') + (kg ? ' (KG ' + kg + ')' : ''); box.append(h);
+    const wiese = WIESEN.includes(gnr) && (!kg || String(kg) === KG);
+    if (wiese) { const d = document.createElement('div'); d.textContent = '🌱 Meine Wiese'; box.append(d); }
     const ez = Object.entries(EZ).find(([, l]) => l.includes(gnr));
     if (ez && (!kg || String(kg) === KG)) { const d = document.createElement('div'); d.textContent = '🌲 Mein Wald, EZ ' + ez[0]; box.append(d); }
     L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
