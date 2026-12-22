@@ -59,7 +59,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 22</div>
+<div id="ver">Version 23</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
@@ -91,6 +91,7 @@
   <button id="bShare" class="grossknopf">Sicherung teilen<small>Per WhatsApp oder E-Mail ans andere Handy</small></button>
   <button id="bLoad" class="grossknopf zweit">Sicherung laden<small>Datei vom anderen Handy einlesen</small></button>
   <button id="bSave" class="grossknopf zweit">Sicherung speichern<small>Als Datei auf diesem Handy</small></button>
+  <button id="bDreh" class="grossknopf zweit">Karte drehen<small id="drehStatus"></small></button>
   <button id="bNr" class="grossknopf zweit">Grundstücksnummern<small id="nrStatus">Wird geprüft …</small></button>
   <button id="bStart" class="grossknopf zweit">Diese Ansicht als Start merken<small>Die App öffnet künftig genau hier</small></button>
   <button id="bDel" class="warn">Eigenen Grund löschen</button>
@@ -146,8 +147,9 @@ const ViewLayer = L.ImageOverlay.extend({
     L.DomUtil.addClass(c, 'leaflet-image-layer'); if (this._zoomAnimated) L.DomUtil.addClass(c, 'leaflet-zoom-animated');
     c.onselectstart = L.Util.falseFn; c.onmousemove = L.Util.falseFn; this._updateZIndex();
   },
-  onAdd(map) { L.ImageOverlay.prototype.onAdd.call(this, map); map.on('moveend', this.refresh, this); this.refresh(); },
-  onRemove(map) { map.off('moveend', this.refresh, this); L.ImageOverlay.prototype.onRemove.call(this, map); },
+  onAdd(map) { L.ImageOverlay.prototype.onAdd.call(this, map); map.on('moveend', this.bald, this); this.refresh(); },
+  bald() { clearTimeout(this._t); this._t = setTimeout(() => this.refresh(), 150); },
+  onRemove(map) { clearTimeout(this._t); map.off('moveend', this.bald, this); L.ImageOverlay.prototype.onRemove.call(this, map); },
   refresh() {
     const m = this._map; if (!m) return;
     const tok = ++this._tok, z = m.getZoom();
@@ -176,6 +178,8 @@ const ViewLayer = L.ImageOverlay.extend({
   }
 });
 const kataster = new ViewLayer({ z: 1 });
+let DREHEN = false;
+try { DREHEN = localStorage.getItem('drehen') === 'an' && !/norot/.test(location.search); } catch (e) {}
 
 // Grundstücksnummern aus-/einblenden (über einen Linien-Stil des Dienstes; wird vorher geprüft)
 function pref() { try { return localStorage.getItem('nummern'); } catch (e) { return null; } }
@@ -216,7 +220,7 @@ function findeVariante(i) {
   img.src = KAT_URL + '?' + q;
 }
 
-const map = L.map('map', { layers: [sat, kataster, meinWald, meinWiese], zoomControl: false, maxZoom: 20, rotate: !/norot/.test(location.search), bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
+const map = L.map('map', { layers: [sat, kataster, meinWald, meinWiese], zoomControl: false, maxZoom: 20, rotate: DREHEN, bearing: 0, touchRotate: true, rotateControl: false }).setView([48.63, 13.85], 14);
 findeVariante(0);
 
 // Knöpfe rechts: Karte wechseln, Grenzen, Mein Wald
@@ -374,6 +378,9 @@ $('bTeilen').onclick = () => {
   $('teilenInfo').textContent = off + ' Markierungen offen, ' + (baeume.length - off) + ' erledigt';
   $('teilenSheet').hidden = false;
 };
+$('drehStatus').textContent = DREHEN ? 'An, mit zwei Fingern drehen. Tippen zum Ausschalten' : 'Aus, beim Zoomen bleibt die Karte ruhig. Tippen zum Einschalten';
+$('bNord').style.display = DREHEN ? '' : 'none';
+$('bDreh').onclick = () => { try { localStorage.setItem('drehen', DREHEN ? 'aus' : 'an'); } catch (e) {} location.reload(); };
 $('bNr').onclick = () => {
   if (!sldOk) { hinweis('Ausblenden nicht möglich'); return; }
   setzeNummern(!ohneNr); try { localStorage.setItem('nummern', ohneNr ? 'aus' : 'an'); } catch (e) {}
