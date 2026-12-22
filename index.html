@@ -59,7 +59,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 19</div>
+<div id="ver">Version 20</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
@@ -137,9 +137,9 @@ function cql(up, liste = ALL) {
   return `${k}='${KG}' AND ${g} IN (${liste.map(n => `'${n}'`).join(',')})`;
 }
 // Mein Wald: Kachel laden, rot einfärben und als Rand hinter die schwarzen Linien legen (ohne CSS-Filter, damit es auch auf iPhones klappt)
-const OFFS = [[-2,0],[2,0],[0,-2],[0,2],[-1.5,-1.5],[1.5,1.5],[-1.5,1.5],[1.5,-1.5],[-1,0],[1,0],[0,-1],[0,1]];
+const OFFS = [[-2,0],[2,0],[0,-2],[0,2],[-1.5,-1.5],[1.5,1.5],[-1.5,1.5],[1.5,-1.5]];
 const WaldGrid = L.GridLayer.extend({
-  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { minZoom: 13, maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
+  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { tileSize: 512, minZoom: 13, maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
   createTile(coords, done) {
     const tile = document.createElement('canvas'), sz = this.getTileSize(); tile.width = sz.x; tile.height = sz.y;
     const m = this._map, nwp = coords.scaleBy(sz), sep = nwp.add(sz);
@@ -439,9 +439,10 @@ map.on('rotate', updateZiel);
 let me = null, acc = null, follow = false, first = true;
 map.on('locationfound', e => {
   if (!me) {
-    me = L.circleMarker(e.latlng, { radius: 5, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
+    me = L.marker(e.latlng, { interactive: false, keyboard: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', iconSize: [12, 12], iconAnchor: [6, 6],
+      html: '<div style="width:12px;height:12px;box-sizing:border-box;border-radius:50%;background:#1a73e8;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)"></div>' }) }).addTo(map);
     acc = L.circle(e.latlng, { radius: e.accuracy, color: '#1a73e8', weight: 1, fillOpacity: .06 }).addTo(map);
-  } else { me.setLatLng(e.latlng); acc.setLatLng(e.latlng).setRadius(e.accuracy); }
+  } else if (me.getLatLng().distanceTo(e.latlng) >= 1.5) { me.setLatLng(e.latlng); acc.setLatLng(e.latlng).setRadius(e.accuracy); } // kleines Zittern ignorieren
   posText = `GPS ±${Math.round(e.accuracy)} m`; updateZiel();
   if (follow && !placing && !drawing) map.setView(e.latlng, first && !grund.getBounds().isValid() ? 16 : map.getZoom());
   first = false; updateInfo();
@@ -449,8 +450,8 @@ map.on('locationfound', e => {
 map.on('locationerror', e => { posText = 'GPS: ' + e.message; updateInfo(); });
 const stopFollow = () => { follow = false; $('bGps').classList.add('off'); };
 map.on('dragstart', stopFollow);
-map.getContainer().addEventListener('touchstart', e => { if (e.touches.length > 1) stopFollow(); }, { passive: true });
-map.getContainer().addEventListener('wheel', stopFollow, { passive: true });
+map.getContainer().addEventListener('touchstart', e => { if (e.touches.length > 1) stopFollow(); }, { passive: true, capture: true });
+map.getContainer().addEventListener('wheel', stopFollow, { passive: true, capture: true });
 $('bGps').onclick = () => { follow = true; $('bGps').classList.remove('off'); if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16)); };
 map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 2000 });
 
