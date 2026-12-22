@@ -59,7 +59,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 18</div>
+<div id="ver">Version 19</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
@@ -91,6 +91,7 @@
   <button id="bShare" class="grossknopf">Sicherung teilen<small>Per WhatsApp oder E-Mail ans andere Handy</small></button>
   <button id="bLoad" class="grossknopf zweit">Sicherung laden<small>Datei vom anderen Handy einlesen</small></button>
   <button id="bSave" class="grossknopf zweit">Sicherung speichern<small>Als Datei auf diesem Handy</small></button>
+  <button id="bStart" class="grossknopf zweit">Diese Ansicht als Start merken<small>Die App öffnet künftig genau hier</small></button>
   <button id="bDel" class="warn">Eigenen Grund löschen</button>
   <button id="tZu" class="zweit" style="border-color:#cfc8b4;color:#4a4636">Schließen</button>
 </div>
@@ -112,8 +113,11 @@ const AT = (layer, style, ext, over) => L.tileLayer(`https://{s}.wien.gv.at/base
 const ortho = AT('bmaporthofoto30cm', 'normal', 'jpeg'), hoehen = AT('bmapgrau', 'normal', 'png'),
   gelaende = AT('bmapgelaende', 'grau', 'jpeg'), oberfl = AT('bmapoberflaeche', 'grau', 'jpeg'), wege = AT('bmapoverlay', 'normal', 'png', true);
 const kataster = L.tileLayer.wms('https://data.bev.gv.at/geoserver/BEVdataKAT/wms',
-  { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', maxZoom: 21, attribution: '© BEV Kataster' });
+  { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', minZoom: 13, maxZoom: 21, attribution: '© BEV Kataster' });
 
+// Flüssigeres Zoomen: nicht während des Zoomens nachladen, weniger Kacheln im Puffer
+L.GridLayer.prototype.options.updateWhenZooming = false;
+L.GridLayer.prototype.options.keepBuffer = 1;
 // Mein Wald: KG Kollerschlag (47313), Grundstücke nach Einlagezahl
 const KAT_URL = 'https://data.bev.gv.at/geoserver/BEVdataKAT/wms';
 const KG = '47313';
@@ -135,7 +139,7 @@ function cql(up, liste = ALL) {
 // Mein Wald: Kachel laden, rot einfärben und als Rand hinter die schwarzen Linien legen (ohne CSS-Filter, damit es auch auf iPhones klappt)
 const OFFS = [[-2,0],[2,0],[0,-2],[0,2],[-1.5,-1.5],[1.5,1.5],[-1.5,1.5],[1.5,-1.5],[-1,0],[1,0],[0,-1],[0,1]];
 const WaldGrid = L.GridLayer.extend({
-  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
+  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { minZoom: 13, maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
   createTile(coords, done) {
     const tile = document.createElement('canvas'), sz = this.getTileSize(); tile.width = sz.x; tile.height = sz.y;
     const m = this._map, nwp = coords.scaleBy(sz), sep = nwp.add(sz);
@@ -391,6 +395,23 @@ async function identify(e) {
   } catch (err) { /* Abfrage nicht möglich, still ignorieren */ }
 }
 
+// ---------- Startansicht ----------
+const KAT_WFS = 'https://data.bev.gv.at/geoserver/BEVdataKAT/wfs';
+async function waldAnsicht() { // versucht, die Grenzen der eigenen Parzellen zu holen; klappt nur, wenn der Dienst es erlaubt
+  try {
+    const q = new URLSearchParams({ service: 'WFS', version: '1.0.0', request: 'GetFeature', typeName: 'BEVdataKAT:DKM_GST',
+      outputFormat: 'application/json', srsName: 'EPSG:4326', CQL_FILTER: cql(true), maxFeatures: 100 });
+    const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 6000);
+    const b = L.geoJSON(await (await fetch(KAT_WFS + '?' + q, { signal: ctrl.signal })).json()).getBounds();
+    if (b.isValid() && !localStorage.getItem('startAnsicht')) map.fitBounds(b, { padding: [30, 30], animate: false });
+  } catch (e) { /* bleibt bei der Standardansicht */ }
+}
+$('bStart').onclick = () => {
+  const c = map.getCenter();
+  try { localStorage.setItem('startAnsicht', JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })); } catch (e) {}
+  $('teilenSheet').hidden = true; hinweis('Startansicht gemerkt');
+};
+
 // ---------- Hinführen zum Baum ----------
 let ziel = null; const zielLinie = L.polyline([], { color: '#f2b134', weight: 3, dashArray: '8 6' }).addTo(map);
 const RICHT = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
@@ -418,23 +439,28 @@ map.on('rotate', updateZiel);
 let me = null, acc = null, follow = false, first = true;
 map.on('locationfound', e => {
   if (!me) {
-    me = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
-    acc = L.circle(e.latlng, { radius: e.accuracy, color: '#1a73e8', weight: 1, fillOpacity: .1 }).addTo(map);
+    me = L.circleMarker(e.latlng, { radius: 5, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
+    acc = L.circle(e.latlng, { radius: e.accuracy, color: '#1a73e8', weight: 1, fillOpacity: .06 }).addTo(map);
   } else { me.setLatLng(e.latlng); acc.setLatLng(e.latlng).setRadius(e.accuracy); }
   posText = `GPS ±${Math.round(e.accuracy)} m`; updateZiel();
   if (follow && !placing && !drawing) map.setView(e.latlng, first && !grund.getBounds().isValid() ? 16 : map.getZoom());
   first = false; updateInfo();
 });
 map.on('locationerror', e => { posText = 'GPS: ' + e.message; updateInfo(); });
-map.on('dragstart', () => { follow = false; $('bGps').classList.add('off'); });
+const stopFollow = () => { follow = false; $('bGps').classList.add('off'); };
+map.on('dragstart', stopFollow);
+map.getContainer().addEventListener('touchstart', e => { if (e.touches.length > 1) stopFollow(); }, { passive: true });
+map.getContainer().addEventListener('wheel', stopFollow, { passive: true });
 $('bGps').onclick = () => { follow = true; $('bGps').classList.remove('off'); if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16)); };
-map.locate({ watch: true, enableHighAccuracy: true });
+map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 2000 });
 
 // ---------- Start: Gespeichertes laden ----------
 try {
   const g = localStorage.getItem('grund'); if (g) grund.addData(JSON.parse(g));
   const b = localStorage.getItem('baeume'); if (b) { baeume = JSON.parse(b); baeume.forEach(drawBaum); }
   if (grund.getBounds().isValid()) fitGrund();
+  const sv = JSON.parse(localStorage.getItem('startAnsicht') || 'null');
+  if (sv) map.setView([sv.lat, sv.lng], sv.zoom, { animate: false }); else if (!grund.getBounds().isValid()) waldAnsicht();
 } catch (e) {}
 $('bGps').classList.add('off');
 updateInfo();
