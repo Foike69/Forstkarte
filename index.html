@@ -59,7 +59,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 21</div>
+<div id="ver">Version 22</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
@@ -113,9 +113,6 @@ const AT = (layer, style, ext, over) => L.tileLayer(`https://{s}.wien.gv.at/base
   { subdomains: SUB, maxNativeZoom: 19, maxZoom: 20, attribution: '© basemap.at', zIndex: over ? 5 : undefined });
 const ortho = AT('bmaporthofoto30cm', 'normal', 'jpeg'), hoehen = AT('bmapgrau', 'normal', 'png'),
   gelaende = AT('bmapgelaende', 'grau', 'jpeg'), oberfl = AT('bmapoberflaeche', 'grau', 'jpeg'), wege = AT('bmapoverlay', 'normal', 'png', true);
-const kataster = L.tileLayer.wms('https://data.bev.gv.at/geoserver/BEVdataKAT/wms',
-  { layers: 'DKM_GST', format: 'image/png', transparent: true, version: '1.3.0', minZoom: 13, maxZoom: 21, attribution: '© BEV Kataster' });
-
 // Flüssigeres Zoomen: nicht während des Zoomens nachladen, weniger Kacheln im Puffer
 L.GridLayer.prototype.options.updateWhenZooming = false;
 L.GridLayer.prototype.options.keepBuffer = 1;
@@ -141,27 +138,45 @@ function cql(up, liste = ALL) {
 }
 // Mein Wald: Kachel laden, rot einfärben und als Rand hinter die schwarzen Linien legen (ohne CSS-Filter, damit es auch auf iPhones klappt)
 const OFFS = [[-2,0],[2,0],[0,-2],[0,2],[-1.5,-1.5],[1.5,1.5],[-1.5,1.5],[1.5,-1.5]];
-const WaldGrid = L.GridLayer.extend({
-  initialize(filter, farbe, z) { L.GridLayer.prototype.initialize.call(this, { tileSize: 512, minZoom: 13, maxZoom: 21, zIndex: z, attribution: '© BEV Kataster' }); this._filter = filter; this._farbe = farbe; },
-  createTile(coords, done) {
-    const tile = document.createElement('canvas'), sz = this.getTileSize(); tile.width = sz.x; tile.height = sz.y;
-    const m = this._map, nwp = coords.scaleBy(sz), sep = nwp.add(sz);
-    const nw = L.CRS.EPSG3857.project(m.unproject(nwp, coords.z)), se = L.CRS.EPSG3857.project(m.unproject(sep, coords.z));
+// Eine einzige Bildanfrage pro Ansicht statt vieler Kacheln: jede Nummer erscheint nur einmal, und es sind viel weniger Anfragen
+const ViewLayer = L.ImageOverlay.extend({
+  initialize(o) { this._o = o; this._tok = 0; L.ImageOverlay.prototype.initialize.call(this, '', [[0, 0], [0, 0]], { zIndex: o.z, interactive: false }); },
+  _initImage() {
+    const c = this._image = document.createElement('canvas');
+    L.DomUtil.addClass(c, 'leaflet-image-layer'); if (this._zoomAnimated) L.DomUtil.addClass(c, 'leaflet-zoom-animated');
+    c.onselectstart = L.Util.falseFn; c.onmousemove = L.Util.falseFn; this._updateZIndex();
+  },
+  onAdd(map) { L.ImageOverlay.prototype.onAdd.call(this, map); map.on('moveend', this.refresh, this); this.refresh(); },
+  onRemove(map) { map.off('moveend', this.refresh, this); L.ImageOverlay.prototype.onRemove.call(this, map); },
+  refresh() {
+    const m = this._map; if (!m) return;
+    const tok = ++this._tok, z = m.getZoom();
+    if (z < 13) { this._image.width = 1; this._image.height = 1; return; }
+    const sz = m.getSize(), D = Math.min(2000, Math.ceil(Math.hypot(sz.x, sz.y) * 1.3)), res = 40075016.686 / (256 * Math.pow(2, z)), h = D / 2 * res;
+    const c = L.CRS.EPSG3857.project(m.getCenter()), bb = [c.x - h, c.y - h, c.x + h, c.y + h];
     const q = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: 'DKM_GST', STYLES: '', FORMAT: 'image/png',
-      TRANSPARENT: 'true', CRS: 'EPSG:3857', BBOX: [nw.x, se.y, se.x, nw.y].join(','), WIDTH: sz.x, HEIGHT: sz.y, CQL_FILTER: this._filter });
+      TRANSPARENT: 'true', CRS: 'EPSG:3857', BBOX: bb.join(','), WIDTH: D, HEIGHT: D });
+    if (this._o.filter) q.set('CQL_FILTER', this._o.filter);
     if (ohneNr) q.set('SLD_BODY', SLD_LINIEN);
     const img = new Image();
     img.onload = () => {
-      const t = document.createElement('canvas'); t.width = sz.x; t.height = sz.y;
-      const c = t.getContext('2d'); c.drawImage(img, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = this._farbe; c.fillRect(0, 0, sz.x, sz.y);
-      const ctx = tile.getContext('2d'); OFFS.forEach(([dx, dy]) => ctx.drawImage(t, dx, dy)); ctx.drawImage(img, 0, 0);
-      done(null, tile);
+      if (tok !== this._tok || !this._map) return;
+      const cv = this._image; cv.width = D; cv.height = D; const ctx = cv.getContext('2d');
+      if (this._o.farbe) {
+        const t = document.createElement('canvas'); t.width = D; t.height = D; const tc = t.getContext('2d');
+        tc.drawImage(img, 0, 0); tc.globalCompositeOperation = 'source-in'; tc.fillStyle = this._o.farbe; tc.fillRect(0, 0, D, D);
+        OFFS.forEach(([dx, dy]) => ctx.drawImage(t, dx, dy));
+      }
+      ctx.drawImage(img, 0, 0);
+      const P = L.CRS.EPSG3857;
+      this._bounds = L.latLngBounds(P.unproject(L.point(bb[0], bb[1])), P.unproject(L.point(bb[2], bb[3])));
+      this._reset();
     };
-    img.onerror = () => done(null, tile);
     img.src = KAT_URL + '?' + q;
-    return tile;
   }
 });
+const kataster = new ViewLayer({ z: 1 });
+
 // Grundstücksnummern aus-/einblenden (über einen Linien-Stil des Dienstes; wird vorher geprüft)
 function pref() { try { return localStorage.getItem('nummern'); } catch (e) { return null; } }
 function nrText() {
@@ -169,8 +184,7 @@ function nrText() {
 }
 function setzeNummern(aus) {
   ohneNr = aus;
-  if (aus) kataster.setParams({ sld_body: SLD_LINIEN }, true); else delete kataster.wmsParams.sld_body;
-  kataster.redraw(); meinWald.eachLayer(l => l.redraw()); meinWiese.eachLayer(l => l.redraw()); nrText();
+  kataster.refresh(); meinWald.eachLayer(l => l.refresh()); meinWiese.eachLayer(l => l.refresh()); nrText();
 }
 function pruefeSld(up) {
   const c = L.CRS.EPSG3857.project(map.getCenter()), r = 300;
@@ -195,8 +209,8 @@ function findeVariante(i) {
   img.onerror = weiter;
   img.onload = () => {
     if (fertig) return; fertig = true; clearTimeout(t);
-    meinWald.addLayer(new WaldGrid(cql(up), '#e53935', 10));
-    meinWiese.addLayer(new WaldGrid(cql(up, WIESEN), '#43d36b', 9));
+    meinWald.addLayer(new ViewLayer({ filter: cql(up), farbe: '#e53935', z: 10 }));
+    meinWiese.addLayer(new ViewLayer({ filter: cql(up, WIESEN), farbe: '#43d36b', z: 9 }));
     pruefeSld(up);
   };
   img.src = KAT_URL + '?' + q;
