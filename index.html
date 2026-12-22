@@ -59,7 +59,7 @@
 <body>
 <div id="map"></div>
 <div id="info">Starte …</div>
-<div id="ver">Version 20</div>
+<div id="ver">Version 21</div>
 <div id="side">
   <button class="rb" id="bBase" aria-label="Karte wechseln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z M3 13l9 5 9-5"/></svg></button>
   <button class="rb" id="bNord" aria-label="Nach Norden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg></button>
@@ -91,6 +91,7 @@
   <button id="bShare" class="grossknopf">Sicherung teilen<small>Per WhatsApp oder E-Mail ans andere Handy</small></button>
   <button id="bLoad" class="grossknopf zweit">Sicherung laden<small>Datei vom anderen Handy einlesen</small></button>
   <button id="bSave" class="grossknopf zweit">Sicherung speichern<small>Als Datei auf diesem Handy</small></button>
+  <button id="bNr" class="grossknopf zweit">Grundstücksnummern<small id="nrStatus">Wird geprüft …</small></button>
   <button id="bStart" class="grossknopf zweit">Diese Ansicht als Start merken<small>Die App öffnet künftig genau hier</small></button>
   <button id="bDel" class="warn">Eigenen Grund löschen</button>
   <button id="tZu" class="zweit" style="border-color:#cfc8b4;color:#4a4636">Schließen</button>
@@ -129,6 +130,8 @@ const EZ = {
 const ALL = Object.values(EZ).flat();
 const WIESEN = ['4561','4558','4602','4592','4587','4581','4557'];
 const SLD = '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer><Name>DKM_GST</Name><UserStyle><FeatureTypeStyle><Rule><PolygonSymbolizer><Fill><CssParameter name="fill">#ff2a2a</CssParameter><CssParameter name="fill-opacity">0.25</CssParameter></Fill><Stroke><CssParameter name="stroke">#ff2a2a</CssParameter><CssParameter name="stroke-width">3</CssParameter></Stroke></PolygonSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
+const SLD_LINIEN = '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer><Name>DKM_GST</Name><UserStyle><FeatureTypeStyle><Rule><LineSymbolizer><Stroke><CssParameter name="stroke">#222222</CssParameter></Stroke></LineSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
+let ohneNr = false, sldOk = false;
 const VARIANTEN = [[true, false], [false, false]]; // [Großbuchstaben-Attribute, eigener Stil]
 const meinWald = L.layerGroup(), meinWiese = L.layerGroup();
 let waldFehler = false;
@@ -146,6 +149,7 @@ const WaldGrid = L.GridLayer.extend({
     const nw = L.CRS.EPSG3857.project(m.unproject(nwp, coords.z)), se = L.CRS.EPSG3857.project(m.unproject(sep, coords.z));
     const q = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: 'DKM_GST', STYLES: '', FORMAT: 'image/png',
       TRANSPARENT: 'true', CRS: 'EPSG:3857', BBOX: [nw.x, se.y, se.x, nw.y].join(','), WIDTH: sz.x, HEIGHT: sz.y, CQL_FILTER: this._filter });
+    if (ohneNr) q.set('SLD_BODY', SLD_LINIEN);
     const img = new Image();
     img.onload = () => {
       const t = document.createElement('canvas'); t.width = sz.x; t.height = sz.y;
@@ -158,6 +162,25 @@ const WaldGrid = L.GridLayer.extend({
     return tile;
   }
 });
+// Grundstücksnummern aus-/einblenden (über einen Linien-Stil des Dienstes; wird vorher geprüft)
+function pref() { try { return localStorage.getItem('nummern'); } catch (e) { return null; } }
+function nrText() {
+  $('nrStatus').textContent = !sldOk ? 'Der Dienst erlaubt das Ausblenden nicht' : (ohneNr ? 'Aus, tippen zum Einblenden' : 'An, tippen zum Ausblenden');
+}
+function setzeNummern(aus) {
+  ohneNr = aus;
+  if (aus) kataster.setParams({ sld_body: SLD_LINIEN }, true); else delete kataster.wmsParams.sld_body;
+  kataster.redraw(); meinWald.eachLayer(l => l.redraw()); meinWiese.eachLayer(l => l.redraw()); nrText();
+}
+function pruefeSld(up) {
+  const c = L.CRS.EPSG3857.project(map.getCenter()), r = 300;
+  const q = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: 'DKM_GST', STYLES: '', FORMAT: 'image/png', TRANSPARENT: 'true',
+    CRS: 'EPSG:3857', BBOX: [c.x - r, c.y - r, c.x + r, c.y + r].join(','), WIDTH: 64, HEIGHT: 64, CQL_FILTER: cql(up), SLD_BODY: SLD_LINIEN });
+  const img = new Image();
+  img.onload = () => { sldOk = true; if (pref() !== 'an') setzeNummern(true); else nrText(); };
+  img.onerror = () => { sldOk = false; nrText(); };
+  img.src = KAT_URL + '?' + q;
+}
 // Einmal mit einem kleinen Testbild herausfinden, welche Variante der Dienst versteht (statt viele Kacheln zu laden)
 function findeVariante(i) {
   if (i >= VARIANTEN.length) { waldFehler = true; updateInfo(); return; }
@@ -174,6 +197,7 @@ function findeVariante(i) {
     if (fertig) return; fertig = true; clearTimeout(t);
     meinWald.addLayer(new WaldGrid(cql(up), '#e53935', 10));
     meinWiese.addLayer(new WaldGrid(cql(up, WIESEN), '#43d36b', 9));
+    pruefeSld(up);
   };
   img.src = KAT_URL + '?' + q;
 }
@@ -335,6 +359,10 @@ $('bTeilen').onclick = () => {
   const off = baeume.filter(b => !b.erledigt).length;
   $('teilenInfo').textContent = off + ' Markierungen offen, ' + (baeume.length - off) + ' erledigt';
   $('teilenSheet').hidden = false;
+};
+$('bNr').onclick = () => {
+  if (!sldOk) { hinweis('Ausblenden nicht möglich'); return; }
+  setzeNummern(!ohneNr); try { localStorage.setItem('nummern', ohneNr ? 'aus' : 'an'); } catch (e) {}
 };
 $('tZu').onclick = () => { $('teilenSheet').hidden = true; };
 $('bLoad').addEventListener('click', () => { $('teilenSheet').hidden = true; });
